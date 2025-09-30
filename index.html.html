@@ -1,0 +1,618 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Simulasi Hukum Kirchhoff II - 1 & 2 Loop</title>
+    <!-- Tailwind CSS CDN for styling -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Three.js CDN for 3D graphics -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <style>
+        /* Custom styles for the 3D canvas and controls */
+        #scene-container {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background-color: #1a1a2e; /* Dark background for better visibility */
+        }
+        #controls-overlay {
+            position: absolute;
+            top: 1rem;
+            right: 1rem;
+            max-height: 95vh;
+            overflow-y: auto;
+            z-index: 10;
+        }
+        /* Style the input range for better visibility */
+        input[type=range] {
+            width: 100%;
+            height: 0.5rem;
+            -webkit-appearance: none;
+            background: #4a4e69;
+            border-radius: 9999px;
+            margin-top: 0.5rem;
+        }
+        input[type=range]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            width: 1.25rem;
+            height: 1.25rem;
+            border-radius: 50%;
+            background: #e94560;
+            cursor: pointer;
+            margin-top: -4px;
+        }
+    </style>
+</head>
+<body class="font-sans">
+
+    <!-- Kontainer Scene 3D -->
+    <div id="scene-container"></div>
+
+    <!-- Overlay Kontrol -->
+    <div id="controls-overlay" class="bg-gray-800 bg-opacity-90 p-6 rounded-xl shadow-2xl text-white w-full max-w-sm md:max-w-md">
+        <h1 class="text-2xl font-bold mb-4 border-b pb-2 border-gray-700">Simulasi Hukum Kirchhoff II</h1>
+
+        <!-- Pilihan Mode Loop -->
+        <div class="mb-4">
+            <label class="block text-sm font-medium mb-2">Mode Sirkuit:</label>
+            <div class="flex space-x-2">
+                <button id="btn-1-loop" class="flex-1 py-2 px-4 rounded-lg font-semibold transition duration-200 bg-indigo-600 hover:bg-indigo-700">1-Loop</button>
+                <button id="btn-2-loop" class="flex-1 py-2 px-4 rounded-lg font-semibold transition duration-200 bg-gray-600 hover:bg-gray-700">2-Loop</button>
+            </div>
+        </div>
+
+        <h2 id="current-mode-title" class="text-xl font-semibold mb-3">Parameter Rangkaian 1-Loop</h2>
+        <p class="text-sm mb-4 text-yellow-400">Gunakan mouse untuk memutar dan memperbesar sirkuit 3D.</p>
+
+        <!-- Display Hasil Perhitungan -->
+        <div id="result-display" class="bg-gray-700 p-3 rounded-lg mb-4">
+            <p class="text-sm font-mono" id="current-I1">I Total: 0.00 A</p>
+            <p class="text-sm font-mono text-gray-400" id="current-I2"></p>
+            <p class="text-sm font-mono text-gray-400" id="current-IR3"></p>
+        </div>
+
+        <!-- Kontrol Komponen (Diisi secara dinamis) -->
+        <div id="component-controls" class="space-y-4">
+            <!-- R1 Control -->
+            <div class="control-group" id="control-R1">
+                <label for="R1" class="text-sm font-medium block">Hambatan R1 (<span id="val-R1">10</span> $\Omega$)</label>
+                <input type="range" id="R1" min="1" max="100" value="10" step="1">
+            </div>
+
+            <!-- R2 Control -->
+            <div class="control-group" id="control-R2">
+                <label for="R2" class="text-sm font-medium block">Hambatan R2 (<span id="val-R2">20</span> $\Omega$)</label>
+                <input type="range" id="R2" min="1" max="100" value="20" step="1">
+            </div>
+
+            <!-- R3 Control -->
+            <div class="control-group" id="control-R3">
+                <label for="R3" class="text-sm font-medium block">Hambatan R3 (<span id="val-R3">30</span> $\Omega$)</label>
+                <input type="range" id="R3" min="1" max="100" value="30" step="1">
+            </div>
+
+            <!-- V1 Control -->
+            <div class="control-group" id="control-V1">
+                <label for="V1" class="text-sm font-medium block">Tegangan V1 (<span id="val-V1">12</span> V)</label>
+                <input type="range" id="V1" min="1" max="50" value="12" step="1">
+            </div>
+
+            <!-- V2 Control (Hanya untuk 2-Loop) -->
+            <div class="control-group hidden" id="control-V2">
+                <label for="V2" class="text-sm font-medium block">Tegangan V2 (<span id="val-V2">20</span> V)</label>
+                <input type="range" id="V2" min="1" max="50" value="20" step="1">
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // =================================================================
+        // SETUP THREE.JS SCENE
+        // =================================================================
+        let scene, camera, renderer, controls;
+        let circuitGroup = new THREE.Group();
+        let particleSystem = new THREE.Group();
+        const CONTAINER = document.getElementById('scene-container');
+        const SIZE = 20; // Ukuran sirkuit (setengah lebar/tinggi)
+
+        // Variabel Status Sirkuit
+        let isTwoLoop = false;
+        let circuitData = {
+            R1: 10, R2: 20, R3: 30, // Default values
+            V1: 12, V2: 20
+        };
+
+        // Current calculation results
+        let I1 = 0;
+        let I2 = 0; // Only for 2-Loop
+        let IR3 = 0; // Current through R3 (common branch)
+
+        // Current visualization settings
+        const PARTICLE_COUNT = 100;
+        const PARTICLE_SIZE = 0.3;
+        const PARTICLE_COLOR = 0x00ffff; // Cyan/Electric Blue
+        const PARTICLE_SPEED_FACTOR = 0.05; // Base speed, multiplied by calculated current
+
+        // Particle State Storage (for animation)
+        let particles = [];
+        let particlePaths = [];
+        let particleSpeeds = [];
+
+        function init() {
+            // Scene
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0x1a1a2e);
+
+            // Camera (Orthographic is better for schematics, but Perspective for AR feel)
+            camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+            camera.position.set(0, 10, 30);
+
+            // Renderer
+            renderer = new THREE.WebGLRenderer({ antialias: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            CONTAINER.appendChild(renderer.domElement);
+
+            // Lighting
+            const ambientLight = new THREE.AmbientLight(0xffffff, 0.6);
+            scene.add(ambientLight);
+            const directionalLight = new THREE.DirectionalLight(0xffffff, 0.8);
+            directionalLight.position.set(10, 15, 10);
+            scene.add(directionalLight);
+
+            // Orbit Controls (for user interaction)
+            controls = new THREE.OrbitControls(camera, renderer.domElement);
+            controls.enableDamping = true;
+            controls.dampingFactor = 0.05;
+            controls.maxDistance = 50;
+            controls.minDistance = 10;
+            controls.target.set(0, 0, 0);
+
+            // Add main groups to scene
+            scene.add(circuitGroup);
+            scene.add(particleSystem);
+
+            // Initial Draw and Calculate
+            updateCircuitMode(isTwoLoop);
+
+            window.addEventListener('resize', onWindowResize);
+            setupControlsListeners();
+        }
+
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        }
+
+        // =================================================================
+        // CIRCUIT GEOMETRY AND COMPONENTS
+        // =================================================================
+
+        // Helper function to create a component block (Resistor or Battery)
+        function createComponent(color, label, position, rotation = 0) {
+            const geometry = new THREE.BoxGeometry(3, 1, 1);
+            const material = new THREE.MeshPhongMaterial({ color: color });
+            const mesh = new THREE.Mesh(geometry, material);
+            mesh.position.set(position.x, position.y, position.z);
+            mesh.rotation.z = rotation;
+            mesh.userData.label = label;
+
+            // Label
+            const canvas = document.createElement('canvas');
+            const context = canvas.getContext('2d');
+            canvas.width = 128;
+            canvas.height = 64;
+            context.fillStyle = 'white';
+            context.font = 'Bold 20px Arial';
+            context.fillText(label, 10, 40);
+
+            const texture = new THREE.CanvasTexture(canvas);
+            const spriteMaterial = new THREE.SpriteMaterial({ map: texture, color: 0xffffff });
+            const sprite = new THREE.Sprite(spriteMaterial);
+            sprite.scale.set(4, 2, 1);
+            sprite.position.set(position.x, position.y + 2, position.z);
+            
+            circuitGroup.add(mesh, sprite);
+            return mesh;
+        }
+
+        // Helper function to create a wire section (line segment)
+        function createWire(start, end) {
+            const material = new THREE.LineBasicMaterial({ color: 0xaaaaaa, linewidth: 3 });
+            const points = [start, end];
+            const geometry = new THREE.BufferGeometry().setFromPoints(points);
+            const line = new THREE.Line(geometry, material);
+            circuitGroup.add(line);
+            return line;
+        }
+
+        // =================================================================
+        // CIRCUIT PATH DEFINITION
+        // =================================================================
+        
+        // Coordinates for the circuit components
+        const COORDS_1_LOOP = [
+            new THREE.Vector3(SIZE, SIZE, 0),    // A (Top Right)
+            new THREE.Vector3(-SIZE, SIZE, 0),   // B (Top Left)
+            new THREE.Vector3(-SIZE, -SIZE, 0),  // C (Bottom Left)
+            new THREE.Vector3(SIZE, -SIZE, 0)    // D (Bottom Right)
+        ];
+
+        const COORDS_2_LOOP = [
+            new THREE.Vector3(-SIZE, SIZE, 0),   // A (Top Left)
+            new THREE.Vector3(SIZE, SIZE, 0),    // B (Top Right)
+            new THREE.Vector3(SIZE, -SIZE, 0),   // C (Bottom Right)
+            new THREE.Vector3(-SIZE, -SIZE, 0),  // D (Bottom Left)
+            new THREE.Vector3(0, SIZE, 0),       // E (Top Center)
+            new THREE.Vector3(0, -SIZE, 0)       // F (Bottom Center)
+        ];
+
+        function create1LoopCircuit() {
+            const [A, B, C, D] = COORDS_1_LOOP;
+            const components = [];
+            const paths = [];
+
+            // 1. V1 (D to C) - Vertical Left
+            createComponent(0x00ff00, `V1 (${circuitData.V1} V)`, C.clone().lerp(D, 0.5).add(new THREE.Vector3(1, 0, 0)), Math.PI / 2);
+            paths.push({ start: D, end: C, current: 'I1' }); // D->C is current path (CW)
+            createWire(D.clone().lerp(C, 0.25), D.clone().lerp(C, 0.75));
+
+            // 2. R1 (C to B) - Bottom
+            createComponent(0xff0000, `R1 (${circuitData.R1} $\\Omega$)`, C.clone().lerp(B, 0.25).add(new THREE.Vector3(0, 1, 0)), 0);
+            paths.push({ start: C, end: B, current: 'I1' });
+            createWire(C.clone().lerp(B, 0.1), C.clone().lerp(B, 0.9));
+
+            // 3. R2 (B to A) - Top
+            createComponent(0xff0000, `R2 (${circuitData.R2} $\\Omega$)`, B.clone().lerp(A, 0.5).add(new THREE.Vector3(0, -1, 0)), 0);
+            paths.push({ start: B, end: A, current: 'I1' });
+            createWire(B.clone().lerp(A, 0.1), B.clone().lerp(A, 0.9));
+
+            // 4. R3 (A to D) - Vertical Right
+            createComponent(0xff0000, `R3 (${circuitData.R3} $\\Omega$)`, A.clone().lerp(D, 0.75).add(new THREE.Vector3(-1, 0, 0)), Math.PI / 2);
+            paths.push({ start: A, end: D, current: 'I1' });
+            createWire(A.clone().lerp(D, 0.1), A.clone().lerp(D, 0.9));
+
+            // Connectors (Corners)
+            createWire(D.clone().lerp(C, 0.0), D.clone().lerp(C, 0.25)); // Corner D-C
+            createWire(D.clone().lerp(C, 0.75), D.clone().lerp(C, 1.0));
+            
+            // Current Calculation (Simple Ohm's Law)
+            const R_total = circuitData.R1 + circuitData.R2 + circuitData.R3;
+            I1 = circuitData.V1 / R_total;
+            I2 = 0; IR3 = 0; // Reset 2-Loop values
+
+            return paths;
+        }
+
+        function create2LoopCircuit() {
+            const [A, B, C, D, E, F] = COORDS_2_LOOP;
+            const paths = [];
+
+            // --- LOOP 1 (Left) ---
+            // V1 (D to A) - Left Vertical (Assumed CW path: D->A)
+            createComponent(0x00ff00, `V1 (${circuitData.V1} V)`, D.clone().lerp(A, 0.5).add(new THREE.Vector3(-1, 0, 0)), Math.PI / 2);
+            paths.push({ start: D, end: A, current: 'I1' });
+            createWire(D.clone().lerp(A, 0.1), D.clone().lerp(A, 0.9));
+
+            // R1 (A to E) - Top Left (Assumed CW path: A->E)
+            createComponent(0xff0000, `R1 (${circuitData.R1} $\\Omega$)`, A.clone().lerp(E, 0.5).add(new THREE.Vector3(0, 1, 0)), 0);
+            paths.push({ start: A, end: E, current: 'I1' });
+            createWire(A.clone().lerp(E, 0.1), A.clone().lerp(E, 0.9));
+
+            // R3 (E to F) - Common Branch (Assumed CW path: E->F)
+            // Note: Current here is I_R3 = I1 - I2 (I1 is E->F, I2 is F->E)
+            createComponent(0xff0000, `R3 (${circuitData.R3} $\\Omega$)`, E.clone().lerp(F, 0.5).add(new THREE.Vector3(1, 0, 0)), Math.PI / 2);
+            paths.push({ start: E, end: F, current: 'IR3_L1' }); // I1 direction
+            paths.push({ start: F, end: E, current: 'IR3_L2' }); // I2 direction
+            createWire(E.clone().lerp(F, 0.1), E.clone().lerp(F, 0.9));
+
+            // R_Bottom_Left (F to D) - Bottom Left (Assumed CW path: F->D)
+            createComponent(0xff8c00, `R\_BL (${circuitData.R2} $\\Omega$)`, F.clone().lerp(D, 0.5).add(new THREE.Vector3(0, -1, 0)), 0);
+            paths.push({ start: F, end: D, current: 'I1' });
+            createWire(F.clone().lerp(D, 0.1), F.clone().lerp(D, 0.9));
+            
+            // --- LOOP 2 (Right) ---
+            // R2 (E to B) - Top Right (Assumed CW path: E->B)
+            createComponent(0xff0000, `R2 (${circuitData.R2} $\\Omega$)`, E.clone().lerp(B, 0.5).add(new THREE.Vector3(0, 1, 0)), 0);
+            paths.push({ start: E, end: B, current: 'I2' });
+            createWire(E.clone().lerp(B, 0.1), E.clone().lerp(B, 0.9));
+
+            // V2 (B to C) - Right Vertical (Assumed CW path: B->C)
+            createComponent(0x00ff00, `V2 (${circuitData.V2} V)`, B.clone().lerp(C, 0.5).add(new THREE.Vector3(1, 0, 0)), Math.PI / 2);
+            paths.push({ start: B, end: C, current: 'I2' });
+            createWire(B.clone().lerp(C, 0.1), B.clone().lerp(C, 0.9));
+
+            // R_Bottom_Right (C to F) - Bottom Right (Assumed CW path: C->F)
+            createComponent(0xff8c00, `R\_BR (${circuitData.R3} $\\Omega$)`, C.clone().lerp(F, 0.5).add(new THREE.Vector3(0, -1, 0)), 0);
+            paths.push({ start: C, end: F, current: 'I2' });
+            createWire(C.clone().lerp(F, 0.1), C.clone().lerp(F, 0.9));
+            
+            // Current Calculation (Matrix/Cramer's Rule)
+            const R1_eff = circuitData.R1 + circuitData.R3 + circuitData.R2; // R1 + R3 + R_BL
+            const R2_eff = circuitData.R2 + circuitData.R3 + circuitData.R3; // R2 + R_BR + R3
+
+            // NOTE: Using a simplified 2-Loop model: V1, R1, R3 (common) in L1. V2, R2, R3 (common) in L2.
+            // R_BL and R_BR are used just for visual completeness in the square layout, but R_total = 3 resistors.
+            // Let's simplify the circuit for calculation to V1, R1, R3(common) and V2, R2, R3(common)
+            
+            const R_eff1 = circuitData.R1 + circuitData.R3 + circuitData.R2; // R1, R3, R_BL (Let R_BL = R4)
+            const R_eff2 = circuitData.R2 + circuitData.R3 + circuitData.R3; // R2, R3 (common), R_BR (Let R_BR = R5)
+            
+            // For simplicity and matching the user's three-resistor input (R1, R2, R3), 
+            // I will assume R1, V1 in Loop 1, R2, V2 in Loop 2, and R3 is common.
+            // R_BL and R_BR are treated as wires/corners visually.
+            const R_A = circuitData.R1;
+            const R_B = circuitData.R2;
+            const R_C = circuitData.R3; // Common
+
+            // Determinant D
+            const D = R_A * R_B + R_A * R_C + R_B * R_C;
+
+            // Determinant D1
+            const D1 = circuitData.V1 * (R_B + R_C) + circuitData.V2 * R_C;
+
+            // Determinant D2
+            const D2 = circuitData.V2 * (R_A + R_C) + circuitData.V1 * R_C;
+            
+            if (D !== 0) {
+                I1 = D1 / D;
+                I2 = D2 / D;
+                IR3 = I1 - I2; // Current in common branch (R3)
+            } else {
+                I1 = I2 = IR3 = 0;
+            }
+
+            return paths;
+        }
+
+        // =================================================================
+        // PARTICLE ANIMATION (CURRENT FLOW)
+        // =================================================================
+
+        function setupParticles(paths) {
+            // Clear previous particles
+            particles = [];
+            particleSpeeds = [];
+            
+            // Define the paths for the particles based on current calculation
+            particlePaths = [];
+
+            // A single path is a sequence of points (THREE.Vector3) defining the curve.
+            const pathSegments = [];
+            
+            if (!isTwoLoop) {
+                // 1-Loop path (A -> B -> C -> D -> A)
+                const curve = new THREE.CatmullRomCurve3([
+                    COORDS_1_LOOP[3], // D
+                    COORDS_1_LOOP[2], // C
+                    COORDS_1_LOOP[1], // B
+                    COORDS_1_LOOP[0]  // A
+                ]);
+                curve.closed = true;
+                pathSegments.push({ curve: curve, currentId: 'I1' });
+            } else {
+                // 2-Loop path (Defined by vertices)
+                const [A, B, C, D, E, F] = COORDS_2_LOOP;
+
+                // Loop 1 path (D -> A -> E -> F -> D)
+                const curve1 = new THREE.CatmullRomCurve3([D, A, E, F, D.clone()]);
+                curve1.closed = true;
+                pathSegments.push({ curve: curve1, currentId: 'I1' });
+                
+                // Loop 2 path (F -> E -> B -> C -> F)
+                const curve2 = new THREE.CatmullRomCurve3([F, E, B, C, F.clone()]);
+                curve2.closed = true;
+                pathSegments.push({ curve: curve2, currentId: 'I2' });
+            }
+
+            // Create particles for each path
+            const particleGeometry = new THREE.SphereGeometry(PARTICLE_SIZE, 8, 8);
+            const particleMaterial = new THREE.MeshBasicMaterial({ color: PARTICLE_COLOR });
+            
+            for (let i = 0; i < PARTICLE_COUNT; i++) {
+                const particle = new THREE.Mesh(particleGeometry, particleMaterial);
+                
+                // Assign particle to a path segment (evenly distribute across all segments)
+                const segmentIndex = Math.floor(i / (PARTICLE_COUNT / pathSegments.length));
+                const pathData = pathSegments[Math.min(segmentIndex, pathSegments.length - 1)];
+
+                // Initial position (random on the curve)
+                const initialProgress = Math.random();
+                particle.position.copy(pathData.curve.getPointAt(initialProgress));
+                
+                // Store path data and progress
+                particle.userData.pathIndex = segmentIndex;
+                particle.userData.progress = initialProgress;
+                particle.userData.currentId = pathData.currentId;
+
+                particleSystem.add(particle);
+                particles.push(particle);
+            }
+            particlePaths = pathSegments;
+        }
+
+        function animateParticles() {
+            if (particles.length === 0) return;
+
+            const speed_I1 = I1 * PARTICLE_SPEED_FACTOR;
+            const speed_I2 = I2 * PARTICLE_SPEED_FACTOR;
+            const speed_IR3 = IR3 * PARTICLE_SPEED_FACTOR;
+
+            particles.forEach(p => {
+                let speed;
+                let currentMagnitude = 0;
+
+                // Determine speed based on the current it represents
+                if (p.userData.currentId === 'I1') {
+                    currentMagnitude = I1;
+                    speed = speed_I1;
+                } else if (p.userData.currentId === 'I2') {
+                    currentMagnitude = I2;
+                    speed = speed_I2;
+                }
+                
+                // The particle only moves if the calculated current is non-zero
+                if (Math.abs(currentMagnitude) < 0.001) {
+                    p.visible = false;
+                    return;
+                } else {
+                    p.visible = true;
+                }
+
+                // Determine direction (forward/backward movement)
+                const direction = currentMagnitude >= 0 ? 1 : -1;
+                
+                // Update progress
+                p.userData.progress += Math.abs(speed);
+                if (p.userData.progress > 1) {
+                    p.userData.progress -= 1; // Loop back
+                } else if (p.userData.progress < 0) {
+                    p.userData.progress += 1;
+                }
+
+                // Get the curve for the particle's path
+                const curveIndex = p.userData.pathIndex;
+                const curve = particlePaths[curveIndex].curve;
+
+                // Get the point on the curve
+                let t = p.userData.progress;
+                if (direction === -1) {
+                    t = 1 - t; // Reverse direction on the curve
+                }
+
+                p.position.copy(curve.getPointAt(t));
+            });
+        }
+
+
+        // =================================================================
+        // MAIN CONTROL & UPDATE LOGIC
+        // =================================================================
+
+        function updateDisplay() {
+            document.getElementById('current-I1').innerText = 
+                isTwoLoop 
+                ? `I1 (Loop 1): ${I1.toFixed(2)} A` 
+                : `I Total: ${I1.toFixed(2)} A`;
+                
+            const I2_elem = document.getElementById('current-I2');
+            const IR3_elem = document.getElementById('current-IR3');
+
+            if (isTwoLoop) {
+                I2_elem.innerText = `I2 (Loop 2): ${I2.toFixed(2)} A`;
+                IR3_elem.innerText = `I\_R3 (Common): ${IR3.toFixed(2)} A`;
+                I2_elem.classList.remove('hidden');
+                IR3_elem.classList.remove('hidden');
+            } else {
+                I2_elem.classList.add('hidden');
+                IR3_elem.classList.add('hidden');
+            }
+
+            // Update component labels
+            document.getElementById('val-R1').innerText = circuitData.R1;
+            document.getElementById('val-R2').innerText = circuitData.R2;
+            document.getElementById('val-R3').innerText = circuitData.R3;
+            document.getElementById('val-V1').innerText = circuitData.V1;
+            if (isTwoLoop) {
+                document.getElementById('val-V2').innerText = circuitData.V2;
+            }
+        }
+
+        function updateCircuitVisuals() {
+            // Remove all existing objects
+            while (circuitGroup.children.length > 0) {
+                circuitGroup.remove(circuitGroup.children[0]);
+            }
+            while (particleSystem.children.length > 0) {
+                particleSystem.remove(particleSystem.children[0]);
+            }
+
+            let paths;
+            if (isTwoLoop) {
+                paths = create2LoopCircuit();
+            } else {
+                paths = create1LoopCircuit();
+            }
+
+            setupParticles(paths);
+            updateDisplay();
+        }
+
+        function updateCircuitMode(twoLoop) {
+            isTwoLoop = twoLoop;
+            
+            const btn1 = document.getElementById('btn-1-loop');
+            const btn2 = document.getElementById('btn-2-loop');
+            const title = document.getElementById('current-mode-title');
+            const V2_control = document.getElementById('control-V2');
+
+            if (isTwoLoop) {
+                // Set 2-Loop mode
+                title.innerText = "Parameter Rangkaian 2-Loop";
+                btn1.classList.remove('bg-indigo-600', 'hover:bg-indigo-700');
+                btn1.classList.add('bg-gray-600', 'hover:bg-gray-700');
+                btn2.classList.add('bg-indigo-600', 'hover:bg-indigo-700');
+                btn2.classList.remove('bg-gray-600', 'hover:bg-gray-700');
+                V2_control.classList.remove('hidden');
+            } else {
+                // Set 1-Loop mode
+                title.innerText = "Parameter Rangkaian 1-Loop";
+                btn2.classList.remove('bg-indigo-600', 'hover:bg-indigo-700');
+                btn2.classList.add('bg-gray-600', 'hover:bg-gray-700');
+                btn1.classList.add('bg-indigo-600', 'hover:bg-indigo-700');
+                btn1.classList.remove('bg-gray-600', 'hover:bg-gray-700');
+                V2_control.classList.add('hidden');
+            }
+
+            updateCircuitVisuals();
+        }
+
+        function handleControlChange(e) {
+            const id = e.target.id;
+            const value = parseFloat(e.target.value);
+            
+            if (id.startsWith('R')) {
+                circuitData[id] = value;
+            } else if (id.startsWith('V')) {
+                circuitData[id] = value;
+            }
+
+            updateCircuitVisuals();
+        }
+
+        function setupControlsListeners() {
+            document.getElementById('btn-1-loop').addEventListener('click', () => updateCircuitMode(false));
+            document.getElementById('btn-2-loop').addEventListener('click', () => updateCircuitMode(true));
+
+            document.getElementById('R1').addEventListener('input', handleControlChange);
+            document.getElementById('R2').addEventListener('input', handleControlChange);
+            document.getElementById('R3').addEventListener('input', handleControlChange);
+            document.getElementById('V1').addEventListener('input', handleControlChange);
+            document.getElementById('V2').addEventListener('input', handleControlChange);
+        }
+
+        // =================================================================
+        // ANIMATION LOOP
+        // =================================================================
+
+        function animate() {
+            requestAnimationFrame(animate);
+
+            controls.update(); // only required if controls.enableDamping = true
+            animateParticles();
+            
+            renderer.render(scene, camera);
+        }
+
+        // Initialize and Start
+        window.onload = function() {
+            init();
+            animate();
+        }
+    </script>
+</body>
+</html>
